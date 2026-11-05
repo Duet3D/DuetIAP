@@ -10,7 +10,7 @@
 # Library configuration:
 #   DUET_LIBRARIES    the libraries to build
 #   DUET_PART_DEFINE  macro naming the MCU part
-#   COREN2G_SDHC, COREN2G_USB, RRFLIBRARIES_PRINTF_FLOAT, and the libraries' optimisation
+#   COREN2G_SDHC, COREN2G_USB and RRFLIBRARIES_PRINTF_FLOAT
 #
 # Firmware:
 #   IAP_MCU             the DUET_MCU the board is built for
@@ -20,13 +20,11 @@
 #   IAP_COREN2G_DEFINES macros that configure CoreN2G's USB device for the IAP
 #   IAP_LINK_OPTIONS    extra options for the link
 
-# The IAPs run without an RTOS from RAM, and are built for size
+# The IAPs run without an RTOS from RAM
 set(DUET_LIBRARIES RRFLibraries CoreN2G)
 set(DUET_RTOS OFF)
 set(COREN2G_SDHC ON)
 set(RRFLIBRARIES_PRINTF_FLOAT OFF)
-set(RRFLIBRARIES_OPTIMISATION -Os)
-set(COREN2G_OPTIMISATION -Os)
 
 option(IAP_SBC "Fetch the firmware from the SBC rather than the SD card" OFF)
 

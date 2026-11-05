@@ -35,7 +35,6 @@ set(_cxx_options
     -Wsign-conversion)
 
 target_compile_options(${DUET_BOARD} PRIVATE
-    $<$<CONFIG:Release>:-Os>
     -fsingle-precision-constant
     -Wall
     -Wundef
