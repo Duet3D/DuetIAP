@@ -82,7 +82,7 @@ void UsbWaitReady() noexcept
 	expectedFirmwareLength = (uint32_t)header[4] | ((uint32_t)header[5] << 8) | ((uint32_t)header[6] << 16) | ((uint32_t)header[7] << 24);
 
 	// Sanity check: firmware must fit in available flash
-	const uint32_t maxFirmwareLength = FirmwareFlashEnd - FirmwareFlashStart;
+	const uint32_t maxFirmwareLength = GetFirmwareFlashEnd() - FirmwareFlashStart;
 	if (expectedFirmwareLength == 0 || expectedFirmwareLength > maxFirmwareLength)
 	{
 		MessageF("ERROR: invalid firmware length %" PRIu32 " from host", expectedFirmwareLength);

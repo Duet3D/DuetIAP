@@ -253,8 +253,10 @@ constexpr uint32_t FirmwareFlashEnd = FLASH_ADDR + FLASH_SIZE - (16 * 1024);	// 
 constexpr uint32_t IFLASH_ADDR = FLASH_ADDR;								// define this so that error message print can print the offset
 #else
 constexpr uint32_t FirmwareFlashStart = IFLASH_ADDR;
-constexpr uint32_t FirmwareFlashEnd = IFLASH_ADDR + IFLASH_SIZE;
+constexpr uint32_t FirmwareFlashEnd = IFLASH_ADDR + IFLASH_SIZE;				// the end of the flash of the smallest chip this build runs on
 #endif
+
+uint32_t GetFirmwareFlashEnd() noexcept;										// the end of the flash of the chip we are running on
 
 // Common constants
 constexpr size_t blockReadSize = 2048;				// Read and write only 2 KiB of data at once (must be multiple of IFLASH_PAGE_SIZE)

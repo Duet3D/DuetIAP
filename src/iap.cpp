@@ -228,6 +228,7 @@ uint16_t CRC16(const char *buffer, size_t length) noexcept
 void ShowProgress() noexcept
 {
 #ifdef IAP_VIA_SBC
+	// We don't know the size of the image yet, so use the flash size of the smallest chip, which images that fit every chip nearly fill
 	const uint32_t totalSize = FirmwareFlashEnd - FirmwareFlashStart;		//TODO is there a way of knowing the total file size?
 #else
 	const uint32_t totalSize = (isUf2File) ? firmwareFileSize/2 : firmwareFileSize;
@@ -238,6 +239,16 @@ void ShowProgress() noexcept
 		MessageF("Flashing firmware, %u%% completed", percentDone);
 		reportNextPercent += reportPercentIncrement;
 	}
+}
+
+// Return the end of the flash memory that firmware can be written to. The SAME70 build runs on chips with 1 MiB and with 2 MiB of flash
+uint32_t GetFirmwareFlashEnd() noexcept
+{
+#if SAME70
+	return IFLASH_ADDR + Flash::GetFlashSize();
+#else
+	return FirmwareFlashEnd;
+#endif
 }
 
 // Return the size of the sector that starts at startPos
@@ -354,7 +365,7 @@ void writeBinary() noexcept
 
 			// We can unlock all the flash in one call. We may have to unlock from before the firmware start. The bootloader is protected separately.
 			const uint32_t unlockStart = FirmwareFlashStart & ~(Flash::GetLockRegionSize() - 1);
-			if (Flash::Unlock(unlockStart, FirmwareFlashEnd - unlockStart))
+			if (Flash::Unlock(unlockStart, GetFirmwareFlashEnd() - unlockStart))
 			{
 				flashPos = FirmwareFlashStart;
 				MessageF("Erasing flash");
@@ -400,7 +411,7 @@ void writeBinary() noexcept
 				++retry;
 			}
 
-			if (flashPos >= FirmwareFlashEnd)
+			if (flashPos >= GetFirmwareFlashEnd())
 			{
 				flashPos = FirmwareFlashStart;
 				haveDataInBuffer = false;
@@ -452,7 +463,7 @@ void writeBinary() noexcept
 			static bool writeSuceeded = false;			// static so that the retry message can say whether the write or the verify failed
 			bool endOfTransfer = false;
 
-			if (flashPos >= FirmwareFlashEnd)
+			if (flashPos >= GetFirmwareFlashEnd())
 			{
 				// The firmware region is full. A further block is either the transport's trailing end-of-transfer
 				// padding (an image that exactly fills the region) or a sender streaming more than the region can
@@ -602,7 +613,7 @@ void writeBinary() noexcept
 				// Defensive: reject absurd firmware lengths to prevent CRC16 from reading past flash
 				// and triggering a BusFault. This can happen if the verify request was not actually
 				// sent by DSF (e.g. premature end-of-transfer detection filled readData with 0xFF).
-				const uint32_t maxFirmwareLength = FirmwareFlashEnd - FirmwareFlashStart;
+				const uint32_t maxFirmwareLength = GetFirmwareFlashEnd() - FirmwareFlashStart;
 				if (request->firmwareLength == 0 || request->firmwareLength > maxFirmwareLength)
 				{
 					MessageF("ERROR: invalid firmware length %" PRIu32 " in verify request", request->firmwareLength);
@@ -753,8 +764,8 @@ void writeBinary() noexcept
 		{
 			// We can lock all the flash in one call. We may have to lock from before the firmware start.
 			const uint32_t lockStart = FirmwareFlashStart & ~(Flash::GetLockRegionSize() - 1);
-			debugPrintf("Locking 0x%08x - 0x%08x", lockStart, FirmwareFlashEnd - lockStart);
-			if (Flash::Lock(lockStart, FirmwareFlashEnd - lockStart))
+			debugPrintf("Locking 0x%08x - 0x%08x", lockStart, GetFirmwareFlashEnd() - lockStart);
+			if (Flash::Lock(lockStart, GetFirmwareFlashEnd() - lockStart))
 			{
 				MessageF("Update successful! Rebooting...");
 				delayMs(100);

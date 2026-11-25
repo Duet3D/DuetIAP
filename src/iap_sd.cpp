@@ -147,7 +147,7 @@ static void openBinary() noexcept
 		Reset(false);
 	}
 
-	size_t maxFirmwareFileSize = FirmwareFlashEnd - FirmwareFlashStart;
+	size_t maxFirmwareFileSize = GetFirmwareFlashEnd() - FirmwareFlashStart;
 	if (isUf2File)
 	{
 		maxFirmwareFileSize *= 2;
