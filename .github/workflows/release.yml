@@ -12,6 +12,7 @@ permissions:
 
 env:
   ARM_TOOLCHAIN: arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+  CYCLONEDX_CLI_VERSION: 0.33.1
 
 jobs:
   version:
@@ -60,102 +61,100 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     steps:
-      # Build the branch matching this workflow run (github.ref_name) in each dependency repo,
-      # falling back to the repo's tracked branch when that branch doesn't exist there
-      - name: "Resolve branch refs"
+      # The binaries are built in the DuetFirmware workspace, whose scripts generate the software BOM that
+      # BSI TR-03183-2 requires from the build trees. Use its branch matching this workflow run
+      # (github.ref_name), falling back to its tracked branch when that branch doesn't exist there
+      - name: "Resolve the DuetFirmware branch"
         id: refs
         env:
           REF: ${{ github.ref_name }}
         run: |
-          resolve() {
-            # Exit code 2 means the branch is genuinely absent, anything else is a failed lookup. Falling back
-            # on those would build against the wrong sources and release them under this version
-            status=0
-            git ls-remote --exit-code --heads "https://github.com/Duet3D/$1.git" "$REF" >/dev/null 2>&1 || status=$?
-            case $status in
-              0)
-                echo "$1: $REF"
-                echo "$1=$REF" >> "$GITHUB_OUTPUT"
-                ;;
-              2)
-                echo "$1: $REF not found, using $2"
-                echo "$1=$2" >> "$GITHUB_OUTPUT"
-                ;;
-              *)
-                echo "Could not reach $1 to look up $REF" >&2
-                exit 1
-                ;;
-            esac
-          }
-          resolve CoreN2G 3.7-dev
-          resolve RRFLibraries 3.7-dev
+          # Exit code 2 means the branch is genuinely absent, anything else is a failed lookup. Falling back
+          # on those would build against the wrong sources and release them under this version
+          status=0
+          git ls-remote --exit-code --heads "https://github.com/Duet3D/DuetFirmware.git" "$REF" >/dev/null 2>&1 || status=$?
+          case $status in
+            0)
+              echo "DuetFirmware: $REF"
+              echo "DuetFirmware=$REF" >> "$GITHUB_OUTPUT"
+              ;;
+            2)
+              echo "DuetFirmware: $REF not found, using 3.7-dev"
+              echo "DuetFirmware=3.7-dev" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "Could not reach DuetFirmware to look up $REF" >&2
+              exit 1
+              ;;
+          esac
 
-      - name: "Check out CoreN2G"
+      # CoreN2G and RRFLibraries are built at the commits DuetFirmware pins, which are the ones its
+      # licence data covers
+      - name: "Check out DuetFirmware"
         uses: actions/checkout@v7
         with:
-          repository: "Duet3D/CoreN2G"
-          ref: ${{ steps.refs.outputs.CoreN2G }}
-          path: "./CoreN2G"
+          repository: "Duet3D/DuetFirmware"
+          ref: ${{ steps.refs.outputs.DuetFirmware }}
+          submodules: recursive
 
-      - name: "Check out RRFLibraries"
-        uses: actions/checkout@v7
-        with:
-          repository: "Duet3D/RRFLibraries"
-          ref: ${{ steps.refs.outputs.RRFLibraries }}
-          path: "./RRFLibraries"
+      - name: "Check out this DuetIAP commit in the workspace"
+        run: |
+          git -C src/DuetIAP fetch -q origin "$GITHUB_SHA"
+          git -C src/DuetIAP checkout -q "$GITHUB_SHA"
+          git -C src/DuetIAP log -1 --oneline
 
-      - name: "Check out DuetIAP"
-        uses: actions/checkout@v7
-        with:
-          path: "./DuetIAP"
+      # The SBOM takes versions and dates from the history and tags of each repository, and the
+      # checkout's clones are shallow. Fetch the commits, trees and tags, but not the files
+      - name: "Fetch history and tags"
+        run: |
+          fetch='if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch -q --no-recurse-submodules --unshallow --filter=blob:none --tags; else git fetch -q --no-recurse-submodules --filter=blob:none --tags; fi'
+          sh -c "$fetch"
+          git submodule foreach -q --recursive "$fetch"
 
-      # The commit of every source repository that goes into these binaries, as a CycloneDX software BOM.
-      # Checked-out submodules are listed as components of their parent; recorded but uninitialised
-      # submodules contribute no code and are skipped
+      # Outside the workspace, so that the SBOM does not take the toolchain's files for part of it
+      - name: "Set up ARM GCC"
+        run: |
+          curl -L -o "$RUNNER_TEMP/$ARM_TOOLCHAIN.tar.xz" "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$ARM_TOOLCHAIN.tar.xz"
+          tar -xf "$RUNNER_TEMP/$ARM_TOOLCHAIN.tar.xz" -C "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/$ARM_TOOLCHAIN.tar.xz"
+          echo "CROSS_COMPILE=$RUNNER_TEMP/$ARM_TOOLCHAIN/bin/arm-none-eabi-" >> "$GITHUB_ENV"
+
+      - name: "Set up Ninja and cyclonedx-cli"
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install --no-install-recommends ninja-build
+          sudo curl -fsSL -o /usr/local/bin/cyclonedx "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v$CYCLONEDX_CLI_VERSION/cyclonedx-linux-x64"
+          sudo chmod +x /usr/local/bin/cyclonedx
+
+      # The SBOM is stamped with this time, so that the same commit gives the same SBOM
+      - name: "Set SOURCE_DATE_EPOCH"
+        run: echo "SOURCE_DATE_EPOCH=$(git -C src/DuetIAP log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: "Build IAP binaries"
+        run: python3 scripts/build.py --project iap
+
+      - name: "Generate and check the SBOM of each binary"
+        run: python3 scripts/sbom.py --project iap
+
+      - name: "Arrange files"
+        run: |
+          mkdir -p binaries symbols sbom
+          cp ./build/iap-*/Duet3_*iap32_*.bin ./binaries/
+          cp ./build/iap-*/Duet3_*iap32_*.map ./symbols/
+          ls -l ./binaries ./symbols
+
+      # One SBOM for the release, naming each binary as the file the release ships at its download URL
       - name: "Generate software BOM"
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          mkdir -p sbom
-          for repo in CoreN2G DuetIAP RRFLibraries; do
-            jq -n --arg name "$repo" --arg ref "$(git -C "./$repo" rev-parse --abbrev-ref HEAD)" --arg sha "$(git -C "./$repo" rev-parse HEAD)" \
-              '{type: "library", name: $name, version: $sha, purl: ("pkg:github/Duet3D/" + $name + "@" + $sha), externalReferences: [{type: "vcs", url: ("https://github.com/Duet3D/" + $name)}], properties: [{name: "duet3d:ref", value: $ref}]}'
-            git -C "./$repo" submodule status --recursive | while read -r sha path _; do
-              case $sha in -*) continue;; esac
-              jq -n --arg parent "$repo" --arg path "${path#*/}" --arg sha "${sha#[+U]}" \
-                '{type: "library", name: ($parent + "/" + $path), version: $sha, properties: [{name: "duet3d:submoduleOf", value: $parent}]}'
-            done
-          done > sbom/components.jsonl
-          jq -n --arg version "$VERSION" --arg toolchain "$ARM_TOOLCHAIN" --slurpfile components sbom/components.jsonl \
-            '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1, metadata: {timestamp: (now | todateiso8601), component: {type: "firmware", name: "DuetIAP", version: $version}, tools: {components: [{type: "application", name: "arm-gnu-toolchain", version: ($toolchain | sub("^arm-gnu-toolchain-"; "") | sub("-x86_64-arm-none-eabi$"; ""))}]}}, components: $components}' \
-            > "sbom/DuetIAP-$VERSION-sbom.json"
-          rm sbom/components.jsonl
-          jq . "sbom/DuetIAP-$VERSION-sbom.json"
+          python3 scripts/release_sbom.py --name DuetIAP -o "sbom/DuetIAP-$VERSION-sbom.json" --files binaries --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION/{filename}" ./build/iap-*/*.cdx.json
 
       - name: "Attach software BOM"
         uses: actions/upload-artifact@v7
         with:
           name: sbom
           path: ./sbom/DuetIAP-*-sbom.json
-
-      - name: "Set up ARM GCC"
-        run: |
-          curl -L -o "./$ARM_TOOLCHAIN.tar.xz" "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$ARM_TOOLCHAIN.tar.xz"
-          tar -xf "./$ARM_TOOLCHAIN.tar.xz"
-
-      - name: "Build IAP binaries"
-        working-directory: ./DuetIAP
-        env:
-          CROSS_COMPILE: ${{ github.workspace }}/${{ env.ARM_TOOLCHAIN }}/bin/arm-none-eabi-
-        run: |
-          make -j"$(nproc)" all
-
-      - name: "Arrange files"
-        run: |
-          mkdir -p binaries symbols
-          cp ./DuetIAP/*/Duet3_*iap32_*.bin ./binaries/
-          cp ./DuetIAP/*/Duet3_*iap32_*.map ./symbols/
-          ls -l ./binaries ./symbols
 
       - name: "Attach binaries"
         uses: actions/upload-artifact@v7
