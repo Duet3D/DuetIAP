@@ -22,8 +22,21 @@ static SerialCDC *cdc = &cdcDevice;
 // know exactly when the transfer ends instead of the old timing-based heuristic
 uint32_t expectedFirmwareLength = 0;
 
+#if SAME70
+constexpr uint32_t UsbDetachTime = 50;			// how long to stay off the bus before attaching, in milliseconds
+#endif
+
 void UsbInit() noexcept
 {
+#if SAME70
+	// The main firmware has ended its USB device before starting us, but a host that has the board on one of its own
+	// root ports does not always register that as a disconnect. It then never enumerates us and keeps talking to the
+	// address the main firmware had, so take the controller off the bus ourselves before attaching.
+	USBHS->USBHS_DEVCTRL |= USBHS_DEVCTRL_DETACH;
+	USBHS->USBHS_CTRL &= ~USBHS_CTRL_USBE;
+	delayMs(UsbDetachTime);
+#endif
+
 	// USB clocks and D+/D- pins were already set up by DeviceInit(); just start CDC
 #if SAME5x
 	cdc->Start();
